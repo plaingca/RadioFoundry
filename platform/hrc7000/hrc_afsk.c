@@ -44,6 +44,10 @@ static bool irq_set;
 
 static bool flat_rx;
 static uint32_t saved_rx_filter;
+#if CONFIG_FM_RX_FILTER_BYPASS
+static bool upstream_bypass;
+static fm_rx_bypass_report_t bypass_report;
+#endif
 #define FM_TX_RAM_OFFSET 0x30u
 #define FM_TX_HALF 256u
 
@@ -347,10 +351,65 @@ static void rx_stop(void)
 		flat_rx = false;
 	}
 #endif
+#if CONFIG_FM_RX_FILTER_BYPASS
+	if (upstream_bypass) {
+		bool restored = hooks->rx_filters(false, &bypass_report.rf_saved, &bypass_report.rf_restored);
+		bypass_report.modem_restored = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+		bypass_report.flags = 0;
+		if (restored && ((bypass_report.modem_saved ^ bypass_report.modem_restored) & FM_RX_VOICE_FILTER) == 0) {
+			bypass_report.flags = FM_RX_BYPASS_RESTORED;
+		}
+		upstream_bypass = false;
+	}
+#endif
 	if (hooks->listen != NULL) {
 		hooks->listen(false);
 	}
 }
+
+#if CONFIG_FM_RX_FILTER_BYPASS
+static bool rx_bypass_available(void)
+{
+	return hooks != NULL && hooks->rx_filters != NULL && hooks->rx_filters_available != NULL &&
+	       hooks->rx_filters_available();
+}
+
+static bool rx_start_bypass(void)
+{
+	if (!rx_bypass_available() || upstream_bypass) {
+		return false;
+	}
+	bypass_report = (fm_rx_bypass_report_t){ .modem_saved = hrc7000_rd(modem, C7_FM_BANDWIDTH) };
+	if (!hooks->rx_filters(true, &bypass_report.rf_saved, &bypass_report.rf_active)) {
+		return false;
+	}
+	upstream_bypass = true;
+	bool started = rx_start_flat();
+	bypass_report.modem_active = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+	if (!started || (bypass_report.modem_active & FM_RX_VOICE_FILTER) != 0) {
+		rx_stop();
+		return false;
+	}
+	bypass_report.flags = FM_RX_BYPASS_ACTIVE;
+	return true;
+}
+
+static void rx_bypass_report(fm_rx_bypass_report_t *report)
+{
+	*report = bypass_report;
+	if (rx_bypass_available()) {
+		report->flags |= FM_RX_BYPASS_AVAILABLE;
+	}
+}
+
+void hrc_afsk_abort_rx_bypass(void)
+{
+	if (upstream_bypass) {
+		rx_stop();
+		fm_stream_abort_rx_bypass();
+	}
+}
+#endif
 #endif
 
 #if CONFIG_FM_SAMPLE_STREAM
@@ -377,6 +436,11 @@ const hal_afsk_t hrc_afsk = {
 	.pcm_stop = pcm_stop,
 	.rx_drops = rx_drops,
 	.rx_start_flat = rx_start_flat,
+#if CONFIG_FM_RX_FILTER_BYPASS
+	.rx_bypass_available = rx_bypass_available,
+	.rx_start_bypass = rx_start_bypass,
+	.rx_bypass_report = rx_bypass_report,
+#endif
 #endif
 	.tx_busy = tx_busy,
 	.tx_stop = tx_stop,

@@ -92,6 +92,9 @@ static rfbus_3w_t fd_bus;
 static hrc7000_t modem;
 static bool rf_b;		// the newer RF section: FD6818 set-up B (rf_detect)
 static bool rf_unlocked;	// neither set-up locked the synthesizer: no transmitting
+#if CONFIG_FM_RX_FILTER_BYPASS
+static bool rx_filter_bypass_available;
+#endif
 
 static radio_mode_t mode = RADIO_MODE_FM;
 static uint32_t rx_hz;
@@ -321,10 +324,30 @@ static void dmr_disarm(void)
 static bool afsk_tx_route(bool on);
 static void aprs_listen_route(bool on);
 
+#if CONFIG_FM_RX_FILTER_BYPASS
+static bool afsk_rx_filters_available(void)
+{
+	return rx_filter_bypass_available;
+}
+
+static bool afsk_rx_filters(bool bypass, uint16_t *saved, uint16_t *readback)
+{
+	if (bypass && (!rx_filter_bypass_available || mode != RADIO_MODE_FM || transmitting ||
+	               !have_rx || asleep || rx_bw != RADIO_BW_25K)) {
+		return false;
+	}
+	return fd6818_bk4819_rx_filters(&fd, bypass, saved, readback);
+}
+#endif
+
 // PCM amplitude per AFSK level step: 50 (nominal) = 2750, about 3 kHz peak. Bench, 25 kHz: 2925 gave 3.3 kHz peak;
 // 5850 and up are limited at 5.1 kHz peak, 4.5 kHz on the tones
 static const hrc_afsk_board_t afsk_board = {
 	.tx_route = afsk_tx_route, .listen = aprs_listen_route, .amp_per_level = 55, .tx_ram_full_scale = 8250,
+#if CONFIG_FM_RX_FILTER_BYPASS
+	.rx_filters_available = afsk_rx_filters_available,
+	.rx_filters = afsk_rx_filters,
+#endif
 };
 #endif
 
@@ -339,6 +362,9 @@ static void rf_detect(void)
 	uint8_t i = fd6818_detect(&fd, &fd_bus.bus, v, 2, RF_PROBE_HZ, RF_LOCK_MS);
 	rf_b = i == 1;
 	rf_unlocked = i == 2;
+#if CONFIG_FM_RX_FILTER_BYPASS
+	rx_filter_bypass_available = i == 0 && fd6818_is_bk4819(&fd);
+#endif
 	fd6818_set_state(&fd, FD6818_STATE_IDLE);
 	if (rf_b) {
 		hrc7000_wr(&modem, C7_RF_MODE, hrc7000_rd(&modem, C7_RF_MODE) & ~C7_RF_MODE_RX_INVERT);
@@ -389,6 +415,9 @@ static void set_mode(radio_mode_t m)
 	if (m == mode) {
 		return;
 	}
+#if CONFIG_FM_RX_FILTER_BYPASS
+	hrc_afsk_abort_rx_bypass();
+#endif
 	if (m == RADIO_MODE_DMR && CONFIG_DMR) {
 		fd6818_set_mode(&fd, FD6818_MODE_DMR);
 		hrc_dac_b_power(true);	// FM receive powers DAC B down; DMR needs it (hardware-dm32.md 3.8)
@@ -413,6 +442,9 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am, 
 	if (!board_in_band(hz, false) || (am && (mode != RADIO_MODE_FM || rf_b))) {	// AM: not worked out on set-up B
 		return false;
 	}
+#if CONFIG_FM_RX_FILTER_BYPASS
+	hrc_afsk_abort_rx_bypass();
+#endif
 	dmr_disarm();	// a retune ends DMR TX (the hotspot's rx() disarms too)
 	bool back = keep && mode == RADIO_MODE_DMR && have_rx && hz == rx_hz && !asleep;
 	wake();
@@ -512,6 +544,9 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
 	if (!board_in_band(hz, true) || rf_unlocked) {
 		return false;
 	}
+#if CONFIG_FM_RX_FILTER_BYPASS
+	hrc_afsk_abort_rx_bypass();
+#endif
 	wake();
 	tx_uhf = hz >= UHF_FROM_HZ;
 	tx_drive = level_drive(hz, power);
@@ -829,6 +864,9 @@ static void rx_sleep(bool sleep)
 		return;
 	}
 	if (sleep) {
+#if CONFIG_FM_RX_FILTER_BYPASS
+		hrc_afsk_abort_rx_bypass();
+#endif
 		fd6818_rx_sleep(&fd, true, FD6818_MODE_FM);
 		lna(rx_hz, false);
 		asleep = true;

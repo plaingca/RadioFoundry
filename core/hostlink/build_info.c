@@ -141,6 +141,9 @@ static const char features[] =
 #if CONFIG_FM_SAMPLE_STREAM
 	"FM_SAMPLE_STREAM,"
 #endif
+#if CONFIG_FM_RX_FILTER_BYPASS
+	"FM_RX_FILTER_BYPASS,"
+#endif
 #if CONFIG_NET_USRP
 	"NET_USRP,"
 #endif

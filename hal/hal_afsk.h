@@ -25,6 +25,16 @@ typedef enum {
 	FM_PCM_TX_RAM_FILTERS_OFF,
 } fm_pcm_tx_route_t;
 
+#if CONFIG_FM_RX_FILTER_BYPASS
+enum { FM_RX_BYPASS_AVAILABLE = 1, FM_RX_BYPASS_ACTIVE = 2, FM_RX_BYPASS_RESTORED = 4 };
+
+typedef struct {
+	uint8_t flags;
+	uint16_t rf_saved, rf_active, rf_restored;
+	uint32_t modem_saved, modem_active, modem_restored;
+} fm_rx_bypass_report_t;
+#endif
+
 typedef struct {
 	// Transmit (NULL tx_start, tx_busy and tx_stop when the board can only receive)
 	// Start sending nbits symbols of tones at baud, mark_hz for a 1 and space_hz for a 0. level 0-100 sets the
@@ -39,6 +49,11 @@ typedef struct {
 	void (*pcm_stop)(void);
 	uint32_t (*rx_drops)(void);
 	bool (*rx_start_flat)(void);
+#if CONFIG_FM_RX_FILTER_BYPASS
+	bool (*rx_bypass_available)(void);
+	bool (*rx_start_bypass)(void);
+	void (*rx_bypass_report)(fm_rx_bypass_report_t *report);
+#endif
 #endif
 	// Still sending
 	bool (*tx_busy)(void);

@@ -87,6 +87,9 @@
 #ifndef CONFIG_FM_SAMPLE_STREAM
 #define CONFIG_FM_SAMPLE_STREAM 0
 #endif
+#ifndef CONFIG_FM_RX_FILTER_BYPASS
+#define CONFIG_FM_RX_FILTER_BYPASS 0
+#endif
 
 #ifndef CONFIG_NET_USRP
 #define CONFIG_NET_USRP			CONFIG_DMR_IP_GATEWAY
@@ -534,6 +537,9 @@
 #endif
 #if CONFIG_FM_SAMPLE_STREAM && !(CONFIG_DEBUGLINK && CONFIG_APRS_RX && CONFIG_DMR)
 #error "FM sample streaming needs DEBUGLINK, APRS_RX and DMR"
+#endif
+#if CONFIG_FM_RX_FILTER_BYPASS && !CONFIG_FM_SAMPLE_STREAM
+#error "FM RX filter bypass needs FM sample streaming"
 #endif
 #if CONFIG_STUB_ENTRY && !CONFIG_HOSTLINK
 #error "CONFIG_STUB_ENTRY needs CONFIG_HOSTLINK"

@@ -9,6 +9,11 @@
 uint32_t fm_stream_keys(uint32_t raw, uint32_t side, uint32_t ptt);
 void fm_stream_service(uint32_t now_ms, bool wide_fm, bool keyed, uint32_t allowed_auto_hz);
 bool fm_stream_receiving(void);
+#if CONFIG_FM_RX_FILTER_BYPASS
+bool fm_stream_rx_bypass(void);
+void fm_stream_rx_bypass_started(void);
+void fm_stream_abort_rx_bypass(void);
+#endif
 bool fm_stream_tx_ram_armed(void);
 bool fm_stream_timed_key_allowed(uint32_t hz, uint8_t power);
 void fm_stream_gap(void);

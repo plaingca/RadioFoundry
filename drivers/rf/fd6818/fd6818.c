@@ -151,6 +151,45 @@ uint16_t fd6818_read(fd6818_t *dev, uint8_t reg)
 	return rfbus_read(dev->bus, reg);
 }
 
+#if CONFIG_FM_RX_FILTER_BYPASS
+// Beken BK4819 v3 register list: RX HPF, LPF and de-emphasis bypass are
+// bits 10:8 of 0x2B. The transmit filters are controlled by separate bits.
+#define BK4819_CHIP_ID_REG 0x00u
+#define BK4819_CHIP_ID 0x4819u
+#define BK4819_AF_FILTERS_REG 0x2bu
+#define BK4819_RX_FILTER_BYPASS 0x0700u
+
+bool fd6818_is_bk4819(fd6818_t *dev)
+{
+	return dev->bus != NULL && fd6818_read(dev, BK4819_CHIP_ID_REG) == BK4819_CHIP_ID;
+}
+
+bool fd6818_bk4819_rx_filters(fd6818_t *dev, bool bypass, uint16_t *saved, uint16_t *readback)
+{
+	if (bypass && (!fd6818_is_bk4819(dev) || dev->state != FD6818_STATE_RX ||
+	               (fd6818_read(dev, FD6818_REG_AF) & 0x0f00u) != (FD6818_AF_FM & 0x0f00u))) {
+		return false;
+	}
+	uint16_t previous = fd6818_read(dev, BK4819_AF_FILTERS_REG);
+	if (bypass) {
+		*saved = previous;
+	}
+	uint16_t setting = (previous & ~BK4819_RX_FILTER_BYPASS) |
+	                   (bypass ? BK4819_RX_FILTER_BYPASS : (*saved & BK4819_RX_FILTER_BYPASS));
+	fd6818_write(dev, BK4819_AF_FILTERS_REG, setting);
+	*readback = fd6818_read(dev, BK4819_AF_FILTERS_REG);
+	if (*readback == setting) {
+		return true;
+	}
+	if (bypass) {
+		// Restore the owned bits even if only part of the new setting took effect.
+		fd6818_write(dev, BK4819_AF_FILTERS_REG,
+		             (*readback & ~BK4819_RX_FILTER_BYPASS) | (*saved & BK4819_RX_FILTER_BYPASS));
+	}
+	return false;
+}
+#endif
+
 static void write_table(fd6818_t *dev, const regval_t *t, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {

@@ -570,3 +570,7 @@ spec = "docs/spec/usb-audio.md"
 [feature.fm_sample_stream]
 switch = "FM_SAMPLE_STREAM"
 spec = "docs/spec/debuglink.md"
+
+[feature.fm_rx_filter_bypass]
+switch = "FM_RX_FILTER_BYPASS"
+spec = "docs/spec/debuglink.md"

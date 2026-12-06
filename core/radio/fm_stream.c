@@ -14,6 +14,10 @@
 
 enum { IDLE, RX, WAIT_PTT, TX };
 enum { INFO, OPEN_RX, OPEN_TX, STATUS, READ, WRITE, STOP, CHECK_WRITE, CHECK_READ, OPEN_TX_SCALED, SCALED_INFO, TX_RAM_INFO, OPEN_TX_TIMED, FINISH_WRITE, RX_FLAT_INFO };
+#if CONFIG_FM_RX_FILTER_BYPASS
+enum { OPEN_RX_BYPASS = 15, RX_BYPASS_INFO };
+static volatile bool rx_bypass, rx_bypass_ready;
+#endif
 #define CAP 2048u
 #define MASK (CAP - 1u)
 #define BLOCK 800u
@@ -118,6 +122,37 @@ bool fm_stream_receiving(void)
 	return state == RX;
 }
 
+#if CONFIG_FM_RX_FILTER_BYPASS
+bool fm_stream_rx_bypass(void)
+{
+	return rx_bypass && (request == RX || state == RX);
+}
+
+void fm_stream_rx_bypass_started(void)
+{
+	taskENTER_CRITICAL();
+	rx_bypass_ready = rx_bypass && request == RX && state == RX;
+	taskEXIT_CRITICAL();
+}
+
+void fm_stream_abort_rx_bypass(void)
+{
+	taskENTER_CRITICAL();
+	if (fm_stream_rx_bypass()) {
+		request = state = IDLE;
+		rx_bypass_ready = false;
+	}
+	taskEXIT_CRITICAL();
+}
+
+static void put_le(uint8_t *out, uint32_t value, uint8_t bytes)
+{
+	for (uint8_t i = 0; i < bytes; i++, value >>= 8) {
+		out[i] = (uint8_t)value;
+	}
+}
+#endif
+
 void fm_stream_gap(void)
 {
 	taskENTER_CRITICAL();
@@ -179,6 +214,11 @@ void fm_stream_service(uint32_t now, bool wide_fm, bool keyed, uint32_t allowed_
 
 size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap, uint32_t now)
 {
+	bool open_rx = len != 0 && req[0] == OPEN_RX;
+#if CONFIG_FM_RX_FILTER_BYPASS
+	bool bypass = len != 0 && req[0] == OPEN_RX_BYPASS;
+	open_rx = open_rx || bypass;
+#endif
 	if (len == 0 || cap < BLOCK + 5 ||
 	    ((req[0] == WRITE || req[0] == FINISH_WRITE) ? (len < 2 || len > BLOCK + 1) :
 	     req[0] == CHECK_WRITE ? len != BLOCK + 1u :
@@ -187,7 +227,7 @@ size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t 
 	     req[0] == OPEN_TX_SCALED ? ((len != 3 && len != 4) ||
 	                                (len == 4 && req[3] > FM_PCM_TX_RAM_FILTERS_OFF) ||
 	                                le16(req + 1) == 0 || le16(req + 1) > 32768) :
-	     req[0] == OPEN_RX ? (len != 2 || req[1] < 1 || req[1] > 32) : len != 1)) {
+	     open_rx ? (len != 2 || req[1] < 1 || req[1] > 32) : len != 1)) {
 		out[0] = DL_ST_BAD_ARG;
 		return 1;
 	}
@@ -223,10 +263,36 @@ size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t 
 		memcpy(out + 1, "RXF\x01", 4);
 		size = 5;
 		break;
+#if CONFIG_FM_RX_FILTER_BYPASS
+	case RX_BYPASS_INFO: {
+		if (board.afsk->rx_bypass_report == NULL) {
+			out[0] = DL_ST_UNAVAILABLE;
+			break;
+		}
+		fm_rx_bypass_report_t r;
+		board.afsk->rx_bypass_report(&r);
+		out[1] = r.flags;
+		put_le(out + 2, r.rf_saved, 2);
+		put_le(out + 4, r.rf_active, 2);
+		put_le(out + 6, r.rf_restored, 2);
+		put_le(out + 8, r.modem_saved, 4);
+		put_le(out + 12, r.modem_active, 4);
+		put_le(out + 16, r.modem_restored, 4);
+		size = 20;
+		break;
+	}
+	case OPEN_RX_BYPASS:
+#endif
 	case OPEN_RX:
 	case OPEN_TX:
 	case OPEN_TX_SCALED:
 	case OPEN_TX_TIMED: {
+#if CONFIG_FM_RX_FILTER_BYPASS
+		if (bypass && (board.afsk->rx_bypass_available == NULL || !board.afsk->rx_bypass_available())) {
+			out[0] = DL_ST_UNAVAILABLE;
+			break;
+		}
+#endif
 		bool timed = req[0] == OPEN_TX_TIMED;
 		uint32_t hz = timed ? ((uint32_t)le16(req + 3) | ((uint32_t)le16(req + 5) << 16)) : 0;
 		if (!wide || request != IDLE || state != IDLE ||
@@ -234,7 +300,7 @@ size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t 
 			out[0] = DL_ST_REFUSED;
 			break;
 		}
-		if (req[0] == OPEN_RX) {
+		if (open_rx) {
 			rx_gain = req[1];
 		} else {
 			tx_route = len == 4 ? (fm_pcm_tx_route_t)req[3] :
@@ -245,12 +311,21 @@ size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t 
 		auto_hz = hz;
 		deadline = timed ? now + le16(req + 7) : 0;
 		auto_ptt = timed;
-		request = req[0] == OPEN_RX ? RX : WAIT_PTT;
+#if CONFIG_FM_RX_FILTER_BYPASS
+		rx_bypass = bypass;
+		rx_bypass_ready = false;
+#endif
+		request = open_rx ? RX : WAIT_PTT;
 		activity = now;
 		break;
 	}
 	case STATUS:
 		out[1] = state;
+#if CONFIG_FM_RX_FILTER_BYPASS
+		if (state == RX && rx_bypass && !rx_bypass_ready) {
+			out[1] = IDLE;
+		}
+#endif
 		out[2] = (uint8_t)fill();
 		out[3] = (uint8_t)(fill() >> 8);
 		out[4] = (uint8_t)gaps;
@@ -259,7 +334,11 @@ size_t fm_stream_command(const uint8_t *req, uint16_t len, uint8_t *out, size_t 
 		activity = now;
 		break;
 	case READ:
-		if (state != RX) {
+		if (state != RX
+#if CONFIG_FM_RX_FILTER_BYPASS
+		    || (rx_bypass && !rx_bypass_ready)
+#endif
+		   ) {
 			out[0] = DL_ST_REFUSED;
 			break;
 		}
