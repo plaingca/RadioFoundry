@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // HR_C7000 APRS AFSK (hrc_afsk.h, hal_afsk.h, docs/spec/aprs.md 5).
 //
 // Transmit: the tones as 8 kHz PCM (afsk_mod, phase continuous) through the prompt FIFO, which feeds the FM modulator
@@ -19,6 +20,7 @@
 #include "prompt_fifo.h"
 #include "fm_rx_audio.h"
 #include "aprs/afsk.h"
+#include "radio/fm_stream.h"
 
 #define TICK_US		2000u	// FIFO top-up period: 16 samples' time, half a chunk
 #define DRAIN_TICKS	8u	// after the last chunk: 16 ms for what the FIFO still holds
@@ -34,11 +36,100 @@ static bool routed;
 static bool done;
 static uint8_t drain;
 static bool irq_set;
+#if CONFIG_FM_SAMPLE_STREAM
+#define FM_TX_VOICE_BITS ((1u << 6) | (1u << 4))
+#define FM_TX_RAM_SOURCE (1u << 0)
+#define FM_TX_IRQ (1u << 15)
+#define FM_RX_VOICE_FILTER (1u << 6)
+
+static bool flat_rx;
+static uint32_t saved_rx_filter;
+#define FM_TX_RAM_OFFSET 0x30u
+#define FM_TX_HALF 256u
+
+static void (*pcm_pull)(int16_t *, uint16_t);
+static volatile bool ram_stream;
+static uint32_t saved_voice_bits;
+static fm_pcm_tx_route_t pcm_route;
+static int16_t tx_half[FM_TX_HALF];
+static unsigned last_cpu_half;
+
+// Read through the existing debug link's SRAM window after a bench burst.
+static volatile struct {
+	uint32_t source_before_ptt, source_active, bw_active, irq_mask;
+	uint32_t polls, irqs, last_address, halves;
+} fm_tx_ram_probe;
+
+static void put_tx_half(unsigned half, const int16_t *samples)
+{
+	volatile uint8_t *dest = &modem->buf[FM_TX_RAM_OFFSET + half * FM_TX_HALF * 2u];
+	for (unsigned i = 0; i < FM_TX_HALF; ++i) {
+		uint16_t sample = samples == NULL ? 0 : (uint16_t)samples[i];
+		dest[2 * i] = (uint8_t)(sample >> 8);
+		dest[2 * i + 1] = (uint8_t)sample;
+	}
+}
+
+void hrc_afsk_prepare_fm_tx(void)
+{
+	if (!fm_stream_tx_ram_armed()) {
+		return;
+	}
+	put_tx_half(0, NULL);
+	put_tx_half(1, NULL);
+	hrc7000_audio_bits(modem, FM_TX_RAM_SOURCE, C7_AUDIO_RING_PLAY);
+	fm_tx_ram_probe.source_before_ptt = hrc7000_rd(modem, C7_AUDIO_CONTROL);
+}
+
+static void refill_ram(bool from_irq)
+{
+	unsigned cpu_half = hrc7000_rd(modem, C7_FM_ADDR_SW) & 3u;
+	fm_tx_ram_probe.last_address = cpu_half;
+	if (from_irq) {
+		++fm_tx_ram_probe.irqs;
+	} else {
+		++fm_tx_ram_probe.polls;
+	}
+	if (cpu_half == 0 || cpu_half == 3 || cpu_half == last_cpu_half) {
+		return;
+	}
+	last_cpu_half = cpu_half;
+	pcm_pull(tx_half, FM_TX_HALF);
+	for (unsigned i = 0; i < FM_TX_HALF; ++i) {
+		tx_half[i] = (int16_t)((int32_t)tx_half[i] * hooks->tx_ram_full_scale / 32768);
+	}
+	// The chip's address word names the half available to the CPU (11.2.2.28).
+	put_tx_half(cpu_half - 1u, tx_half);
+	++fm_tx_ram_probe.halves;
+}
+
+void hrc_afsk_check_fm_tx_irq(void)
+{
+	if (ram_stream && (hrc7000_rd(modem, C7_SYS_INTERP_LIST) & FM_TX_IRQ)) {
+		refill_ram(true);
+	}
+}
+#endif
 
 // Generate and push chunks while the FIFO has room (interrupt context, or task level before the timer starts). A chunk
 // the full FIFO refused waits in chunk[] for the next tick: the modulator's phase has moved past it
 static int16_t chunk[C7_PROMPT_CHUNK];
 static bool pending;
+
+static size_t next_chunk(void)
+{
+#if CONFIG_FM_SAMPLE_STREAM
+	if (pcm_pull != NULL) {
+		pcm_pull(chunk, C7_PROMPT_CHUNK);
+		// Match this board's nominal APRS deviation at full sample scale.
+		for (uint16_t i = 0; i < C7_PROMPT_CHUNK; i++) {
+			chunk[i] = (int16_t)((int32_t)chunk[i] * (50 * hooks->amp_per_level) / 32768);
+		}
+		return C7_PROMPT_CHUNK;
+	}
+#endif
+	return afsk_mod(&mod, tones, nbits, amp, chunk, C7_PROMPT_CHUNK);
+}
 
 static void fill(void)
 {
@@ -47,7 +138,7 @@ static void fill(void)
 			if (done) {
 				return;
 			}
-			size_t n = afsk_mod(&mod, tones, nbits, amp, chunk, C7_PROMPT_CHUNK);
+			size_t n = next_chunk();
 			if (n == 0) {
 				done = true;
 				return;
@@ -67,6 +158,12 @@ static void fill(void)
 static void tick(void)
 {
 	hrc_timer_ack(TIMER_AFSK);
+#if CONFIG_FM_SAMPLE_STREAM
+	if (ram_stream) {
+		refill_ram(false);
+		return;
+	}
+#endif
 	if (!busy) {
 		return;
 	}
@@ -100,6 +197,69 @@ static bool route(bool on)
 	return true;
 }
 
+static void start_fifo(void)
+{
+	done = false;
+	pending = false;
+	drain = 0;
+	if (!irq_set) {
+		hrc_irq_register(IRQ_TIMER4, tick);
+		hrc_irq_enable(IRQ_TIMER4, true);
+		irq_set = true;
+	}
+	fill();
+	busy = true;
+	hrc_timer_periodic(TIMER_AFSK, TICK_US);
+}
+
+#if CONFIG_FM_SAMPLE_STREAM
+static fm_pcm_tx_route_t pcm_default_route(void)
+{
+	return hooks != NULL && hooks->tx_ram_full_scale != 0 ? FM_PCM_TX_RAM_FILTERS_OFF : FM_PCM_PROMPT_VOICE;
+}
+
+static bool pcm_start(void (*pull)(int16_t *, uint16_t), fm_pcm_tx_route_t mode)
+{
+	if (modem == NULL || busy || routed || !route(true)) {
+		return false;
+	}
+	pcm_route = mode;
+	pcm_pull = pull;
+	uint32_t bw = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+	saved_voice_bits = bw & FM_TX_VOICE_BITS;
+	if (mode != FM_PCM_PROMPT_VOICE) {
+		hrc7000_wr(modem, C7_FM_BANDWIDTH, bw & ~FM_TX_VOICE_BITS);
+	}
+	if (mode == FM_PCM_TX_RAM_FILTERS_OFF) {
+		uint32_t irq = hrc_irq_save();
+		put_tx_half(0, NULL);
+		put_tx_half(1, NULL);
+		last_cpu_half = 0;
+		fm_tx_ram_probe.polls = 0;
+		fm_tx_ram_probe.irqs = 0;
+		fm_tx_ram_probe.halves = 0;
+		hrc7000_wr(modem, C7_SYS_INTERP_CLEAR, FM_TX_IRQ);
+		hrc7000_audio_bits(modem, FM_TX_RAM_SOURCE, C7_AUDIO_RING_PLAY);
+		ram_stream = true;
+		busy = true;
+		hrc7000_wr(modem, C7_SYS_INTERP_MASK, hrc7000_rd(modem, C7_SYS_INTERP_MASK) | FM_TX_IRQ);
+		fm_tx_ram_probe.source_active = hrc7000_rd(modem, C7_AUDIO_CONTROL);
+		fm_tx_ram_probe.bw_active = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+		fm_tx_ram_probe.irq_mask = hrc7000_rd(modem, C7_SYS_INTERP_MASK);
+		if (!irq_set) {
+			hrc_irq_register(IRQ_TIMER4, tick);
+			hrc_irq_enable(IRQ_TIMER4, true);
+			irq_set = true;
+		}
+		hrc_timer_periodic(TIMER_AFSK, TICK_US);
+		hrc_irq_restore(irq);
+	} else {
+		start_fifo();
+	}
+	return true;
+}
+#endif
+
 static bool tx_start(const uint8_t *t, uint16_t n, uint16_t baud, uint16_t mark, uint16_t space, uint8_t level)
 {
 	if (modem == NULL || busy || n == 0 || baud != AFSK_BAUD || mark != AFSK_MARK_HZ || space != AFSK_SPACE_HZ) {
@@ -113,17 +273,7 @@ static bool tx_start(const uint8_t *t, uint16_t n, uint16_t baud, uint16_t mark,
 	int32_t a = (int32_t)level * hooks->amp_per_level;
 	amp = (int16_t)(a > 32000 ? 32000 : a);
 	afsk_mod_init(&mod, 8000u);
-	done = false;
-	pending = false;
-	drain = 0;
-	if (!irq_set) {
-		hrc_irq_register(IRQ_TIMER4, tick);
-		hrc_irq_enable(IRQ_TIMER4, true);
-		irq_set = true;
-	}
-	fill();
-	busy = true;
-	hrc_timer_periodic(TIMER_AFSK, TICK_US);
+	start_fifo();
 	return true;
 }
 
@@ -137,6 +287,19 @@ static void tx_stop(void)
 	uint32_t s = hrc_irq_save();
 	hrc_timer_stop(TIMER_AFSK);
 	busy = false;
+#if CONFIG_FM_SAMPLE_STREAM
+	if (ram_stream) {
+		ram_stream = false;
+		hrc7000_wr(modem, C7_SYS_INTERP_MASK, hrc7000_rd(modem, C7_SYS_INTERP_MASK) & ~FM_TX_IRQ);
+		hrc7000_wr(modem, C7_SYS_INTERP_CLEAR, FM_TX_IRQ);
+		hrc7000_audio_bits(modem, 0, FM_TX_RAM_SOURCE);
+	}
+	if (pcm_pull != NULL && pcm_route != FM_PCM_PROMPT_VOICE) {
+		uint32_t bw = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+		hrc7000_wr(modem, C7_FM_BANDWIDTH, (bw & ~FM_TX_VOICE_BITS) | saved_voice_bits);
+	}
+	pcm_pull = NULL;
+#endif
 	hrc_irq_restore(s);
 	if (routed) {
 		route(false);
@@ -158,17 +321,63 @@ static bool rx_start(void)
 	return true;
 }
 
+#if CONFIG_FM_SAMPLE_STREAM
+static bool rx_start_flat(void)
+{
+	// Select discriminator samples before arming the RX RAM interrupt. Keep the RX bandwidth bits.
+	uint32_t bw = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+	saved_rx_filter = bw & FM_RX_VOICE_FILTER;
+	hrc7000_wr(modem, C7_FM_BANDWIDTH, bw & ~FM_RX_VOICE_FILTER);
+	if (!rx_start()) {
+		hrc7000_wr(modem, C7_FM_BANDWIDTH, bw);
+		return false;
+	}
+	flat_rx = true;
+	return true;
+}
+#endif
+
 static void rx_stop(void)
 {
 	hrc_fm_rx_stop();
+#if CONFIG_FM_SAMPLE_STREAM
+	if (flat_rx) {
+		uint32_t bw = hrc7000_rd(modem, C7_FM_BANDWIDTH);
+		hrc7000_wr(modem, C7_FM_BANDWIDTH, (bw & ~FM_RX_VOICE_FILTER) | saved_rx_filter);
+		flat_rx = false;
+	}
+#endif
 	if (hooks->listen != NULL) {
 		hooks->listen(false);
 	}
 }
 #endif
 
+#if CONFIG_FM_SAMPLE_STREAM
+static uint32_t rx_drops(void)
+{
+	uint32_t halves, lost;
+	hrc_fm_rx_stats(&halves, &lost);
+	return lost;
+}
+
+static void pcm_stop(void)
+{
+	if (pcm_pull != NULL) {
+		tx_stop();
+	}
+}
+#endif
+
 const hal_afsk_t hrc_afsk = {
 	.tx_start = tx_start,
+#if CONFIG_FM_SAMPLE_STREAM
+	.pcm_default_route = pcm_default_route,
+	.pcm_start = pcm_start,
+	.pcm_stop = pcm_stop,
+	.rx_drops = rx_drops,
+	.rx_start_flat = rx_start_flat,
+#endif
 	.tx_busy = tx_busy,
 	.tx_stop = tx_stop,
 #if CONFIG_APRS_RX && CONFIG_DMR

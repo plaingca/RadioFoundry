@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // Audio frequency shift keying for APRS (docs/spec/aprs.md 5): the board sends a prepared tone sequence through its
 // FM transmitter, and, where it can sample received FM audio, hands that audio to the core's demodulator.
 //
@@ -18,6 +19,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+typedef enum {
+	FM_PCM_PROMPT_VOICE,
+	FM_PCM_PROMPT_FILTERS_OFF,
+	FM_PCM_TX_RAM_FILTERS_OFF,
+} fm_pcm_tx_route_t;
+
 typedef struct {
 	// Transmit (NULL tx_start, tx_busy and tx_stop when the board can only receive)
 	// Start sending nbits symbols of tones at baud, mark_hz for a 1 and space_hz for a 0. level 0-100 sets the
@@ -25,6 +32,14 @@ typedef struct {
 	// is false. False when it can't (the transmitter not keyed in FM, already sending)
 	bool (*tx_start)(const uint8_t *tones, uint16_t nbits, uint16_t baud, uint16_t mark_hz, uint16_t space_hz,
 			 uint8_t level);
+#if CONFIG_FM_SAMPLE_STREAM
+	// Audio for a local FM sample-stream session.
+	fm_pcm_tx_route_t (*pcm_default_route)(void);
+	bool (*pcm_start)(void (*pull)(int16_t *, uint16_t), fm_pcm_tx_route_t route);
+	void (*pcm_stop)(void);
+	uint32_t (*rx_drops)(void);
+	bool (*rx_start_flat)(void);
+#endif
 	// Still sending
 	bool (*tx_busy)(void);
 	// Stop (early or after the end) and give the transmitter its microphone back; the core unkeys after this

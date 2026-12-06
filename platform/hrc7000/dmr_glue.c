@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // HR_C7000 DMR modem glue (dmr_glue.h): the slot engine (drivers/modem/hrc7000/hrc7000_dmr.c) on the SoC's modem
 // interrupts, the DMR PA one-shot on Timer 3, and the deferred event task that calls the DMR stack (docs/spec/dmr-modem.md
 // 6, modem-hrc7000.md 3, hardware-dm32.md 8.5, 8.6).
@@ -25,6 +26,7 @@
 #include "dmr/bsOutbound.h"
 #endif
 #include "audio_pcm.h"
+#include "hrc_afsk.h"
 #if CONFIG_AIR
 #include "modem/hrc7000/hrc7000_air.h"
 #endif
@@ -157,12 +159,28 @@ static const hrc7000_dmr_ops_t ops = {
 // --- Interrupts ---
 
 #if CONFIG_AIR
-static void isr_sys(void) { if (air_on) hrc7000_air_isr_sys(AIR); else hrc7000_dmr_isr_sys(&eng); }
+static void isr_sys(void)
+{
+	if (air_on) {
+		hrc7000_air_isr_sys(AIR);
+	} else {
+#if CONFIG_APRS_AFSK && CONFIG_FM_SAMPLE_STREAM
+		hrc_afsk_check_fm_tx_irq();
+#endif
+		hrc7000_dmr_isr_sys(&eng);
+	}
+}
 static void isr_ts_tx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR); else hrc7000_dmr_isr_timeslot(&eng, true); }
 static void isr_ts_rx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR); else hrc7000_dmr_isr_timeslot(&eng, false); }
 static void isr_rftx(void) { if (air_on) hrc7000_air_isr_rftx(AIR); else hrc7000_dmr_isr_rftx(&eng); }
 #else
-static void isr_sys(void) { hrc7000_dmr_isr_sys(&eng); }
+static void isr_sys(void)
+{
+#if CONFIG_APRS_AFSK && CONFIG_FM_SAMPLE_STREAM
+	hrc_afsk_check_fm_tx_irq();
+#endif
+	hrc7000_dmr_isr_sys(&eng);
+}
 static void isr_ts_tx(void) { hrc7000_dmr_isr_timeslot(&eng, true); }
 static void isr_ts_rx(void) { hrc7000_dmr_isr_timeslot(&eng, false); }
 static void isr_rftx(void) { hrc7000_dmr_isr_rftx(&eng); }

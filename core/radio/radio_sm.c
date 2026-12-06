@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // The radio core's state machine: channel / zone / VFO selection, software squelch, PTT checks and the TX timer,
 // and the everyday features around them (docs/spec/radio-features.md): scan, busy channel lockout, roger beep and
 // 1750 Hz burst, VOX, beeps, the battery monitor and receiver battery saving.
@@ -7,6 +8,7 @@
 #include <string.h>
 #include "board.h"
 #include "radio/radio_sm.h"
+#include "radio/fm_stream.h"
 #include "radio/tones.h"
 #include "settings/settings.h"
 #include "config.h"
@@ -1227,6 +1229,11 @@ static bool sfr_repeats_now(void)
 // a board that can't key there would
 static bool key_tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
 {
+#if CONFIG_FM_SAMPLE_STREAM
+	if (!fm_stream_timed_key_allowed(hz, power)) {
+		return false;
+	}
+#endif
 	if (!tx_limit_allows(hz)) {
 		tx_limit_refused(hz);
 		return false;
@@ -9024,6 +9031,17 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	host_audio_watch(sm, now_ms);
 #endif
 #if CONFIG_APRS
+#if CONFIG_FM_SAMPLE_STREAM
+	bool wide = sm->view.ch.mode == RADIO_MODE_FM && sm->view.ch.bw == RADIO_BW_25K &&
+		    !sm->hotspot && sm->aprs_phase == APRS_RF_OFF;
+	bool stream_tx = sm->ptt && sm->view.state == RS_TX && !sm->view.tx_auto && !sm->host_audio;
+	const channel_t *stream_ch = &sm->view.ch;
+	uint32_t auto_hz = wide && !sm->view.am && !sm->view.bcast && sm->view.power == 0 &&
+	                   stream_ch->rx_hz == stream_ch->tx_hz &&
+	                   (stream_tx || (!sm->ptt && sm->view.state != RS_TX)) && tx_check(sm) == TXDENY_NONE
+	                   ? stream_ch->tx_hz : 0;
+	fm_stream_service(now_ms, wide, stream_tx, auto_hz);
+#endif
 	aprs_poll(sm, now_ms);	// before battery saving: beacons are due while the receiver sleeps too
 #endif
 	// The reference trim changed (RREQ_RETUNE): one tune once it has held still, so stepping it drops a reception once,

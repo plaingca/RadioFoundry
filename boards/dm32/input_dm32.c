@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // DM-32UV keypad, side keys, PTT and encoder (docs/spec/hardware-dm32.md 6.1-6.3).
 // The keypad rows are LCD DB0-DB4: a scan takes them back from the LCD controller under the LCD bus lock. SK1 / SK2
 // pull columns 3 / 4 low with no row driven (keymatrix.h).
+#include "config.h"
 #include "dm32.h"
+#if CONFIG_FM_SAMPLE_STREAM
+#include "radio/fm_stream.h"
+#endif
 #include "pins.h"
 #include "platform.h"
 #include "hal_time.h"
@@ -114,6 +119,9 @@ static uint32_t scan(void)
 	if (shared_ptt_pressed(&ptt_gate, !hrc_pin_read(PIN_PTT), &line, hal_millis())) {
 		raw |= 1u << KEY_PTT;
 	}
+#if CONFIG_FM_SAMPLE_STREAM
+	raw = fm_stream_keys(raw, 1u << KEY_SK1, 1u << KEY_PTT);
+#endif
 	if (raw == last_raw) {
 		stable = raw;
 	}

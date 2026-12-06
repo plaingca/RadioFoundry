@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The RadioFoundry Authors
+# Copyright (c) 2026 AETV contributors
 # Copyright (c) 2026 Open25-DM32 Authors
 ## Host unit tests for the hardware independent parts of the firmware
 ##
@@ -982,14 +983,19 @@ run-split: splitDuplexTest mmdvmTestSplit hotspotSfrTestSplit hrc6000BsTest hrc6
 # (core/debuglink)
 DLINK   := debuglinkTest.c $(CORE)/debuglink/dl_frame.c $(CORE)/debuglink/dl_fmt.c $(CORE)/debuglink/dlog.c \
 	$(CORE)/debuglink/dl_chip.c $(CORE)/debuglink/dl_shot.c $(CORE)/cps/cps_lz4.c
-TESTS   += debuglinkTest
+TESTS   += debuglinkTest fmStreamTest
+fmStreamTest: fmStreamTest.c $(CORE)/radio/fm_stream.c $(CORE)/radio/fm_stream.h
+	$(CC) $(CFLAGS) -I$(ROOT)/hal -Iwatchdog_stub -DCONFIG_FM_SAMPLE_STREAM=1 \
+		'-DtaskENTER_CRITICAL()=((void)0)' '-DtaskEXIT_CRITICAL()=((void)0)' -o $@ $< $(CORE)/radio/fm_stream.c
+
 
 debuglinkTest: $(DLINK) $(wildcard $(CORE)/debuglink/*.h) $(ROOT)/platform/stm32f4/mem_window.h \
 		$(ROOT)/platform/hrc7000/mem_window.h
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DDLOG_NO_RTOS -o $@ $(DLINK)
 
 run: run-debuglink
-run-debuglink: debuglinkTest
+run-debuglink: debuglinkTest fmStreamTest
+	./fmStreamTest
 	./debuglinkTest
 .PHONY: run-debuglink
 

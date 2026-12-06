@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // Feature switches (config/features.mk sets them for firmware builds; everything defaults on here, e.g. for host
 // tests). Always defined to 0 or 1: test with #if CONFIG_X, never #ifdef. See docs/build-config.md.
 #ifndef RFOUNDRY_CONFIG_H
@@ -83,6 +84,10 @@
 #ifndef CONFIG_NET_RIGCTL
 #define CONFIG_NET_RIGCTL		CONFIG_NET_TCP
 #endif
+#ifndef CONFIG_FM_SAMPLE_STREAM
+#define CONFIG_FM_SAMPLE_STREAM 0
+#endif
+
 #ifndef CONFIG_NET_USRP
 #define CONFIG_NET_USRP			CONFIG_DMR_IP_GATEWAY
 #endif
@@ -526,6 +531,9 @@
 #endif
 #if CONFIG_CRASH_REPORT && !(CONFIG_CRASH_SCREEN && CONFIG_DMR)
 #error "CONFIG_CRASH_REPORT needs CONFIG_CRASH_SCREEN and CONFIG_DMR"
+#endif
+#if CONFIG_FM_SAMPLE_STREAM && !(CONFIG_DEBUGLINK && CONFIG_APRS_RX && CONFIG_DMR)
+#error "FM sample streaming needs DEBUGLINK, APRS_RX and DMR"
 #endif
 #if CONFIG_STUB_ENTRY && !CONFIG_HOSTLINK
 #error "CONFIG_STUB_ENTRY needs CONFIG_HOSTLINK"

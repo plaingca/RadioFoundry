@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // The debug link's commands (docs/spec/debuglink.md). Everything runs in the host link task, between the bytes of the
 // other protocols: each command is short (a reply of at most DL_REPLY_MAX bytes, no waiting on other tasks; radio
 // requests are queued, injected keys are timed by the input task).
@@ -17,6 +18,7 @@
 #include "hostlink/build_info.h"
 #include "hostlink/hostlink.h"
 #include "hostlink/hostlink_view.h"
+#include "radio/fm_stream.h"
 #include "stubentry/stub_entry.h"
 #if CONFIG_HOTSPOT
 #include "hotspot/hotspot.h"
@@ -798,6 +800,13 @@ static size_t cmd_storage(const uint8_t *req, uint16_t len, uint8_t *out, size_t
 static size_t handle(uint8_t cmd, const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
 {
 	switch (cmd) {
+	#if CONFIG_FM_SAMPLE_STREAM
+	case DL_CMD_FM_STREAM:
+		if (hostlink_network_mode() || hostlink_mode() != HOSTLINK_IDLE) {
+			return status_only(out, DL_ST_REFUSED);
+		}
+		return fm_stream_command(req, len, out, cap, hal_millis());
+#endif
 	case DL_CMD_PING:
 		out[0] = DL_ST_OK;
 		memcpy(out + 1, req, len);

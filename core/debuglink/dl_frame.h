@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // The host link's framed protocol (docs/spec/debuglink.md 2): framing, CRC, reply status and the frame parser, without
 // the RTOS or the board, so the host tests run it. Two listeners use it: the debug link (CONFIG_DEBUGLINK, every
 // command) and, in a build without the debug link, the stub entry (core/stubentry, CONFIG_STUB_ENTRY: PING, VERSION
@@ -20,7 +21,13 @@
 #define DL_SOF2			0x5Au
 #define DL_PROTO_VERSION	1u
 #define DL_HDR			6u	// SOF1 SOF2 cmd seq len(2)
-#define DL_REQ_MAX		64u	// request payload bytes
+#define DL_REQ_MAX 64u			// common command limit
+#define DL_CMD_FM_STREAM 0x25u
+#if CONFIG_FM_SAMPLE_STREAM
+#define DL_REQ_CAP 801u			// FM sample command only
+#else
+#define DL_REQ_CAP DL_REQ_MAX
+#endif
 #define DL_REPLY_MAX		1024u	// reply payload bytes, status included
 #define DL_FRAME_TIMEOUT_MS	200u	// a frame left incomplete this long is dropped
 #define DL_REPLY_FLAG		0x80u
@@ -63,7 +70,7 @@ typedef struct {
 	uint16_t crc;
 	uint16_t reply_cap;	// reply payload bytes the reply buffer holds (DL_REPLY_MAX unless the listener says less)
 	uint32_t last_ms;
-	uint8_t req[DL_REQ_MAX];
+	uint8_t req[DL_REQ_CAP];
 	// counters
 	uint32_t frames, bad_crc, too_long, timeouts;
 } dl_parser_t;

@@ -1080,3 +1080,39 @@ it; a test that resets, waits a moment and then starts its traffic is not affect
 Add the number to `debuglink_proto.h`, a handler in `core/debuglink/debuglink.c` (short, non-blocking, reply at most
 1024 bytes), a row here, and a method in `tools/rfoundry_debug.py`. New view keys need only the renderer and the table
 in 3.7.
+
+### Experimental serial FM sample stream (0x25)
+
+An opt-in build with FM_SAMPLE_STREAM answers this command on the idle serial port. Each request starts with
+an operation byte. Replies use the usual sequence, CRC and status. Samples are 8 kHz mono signed 8-bit.
+
+| Operation | Request after op | Successful reply after status |
+|---|---|---|
+| 0 identify | empty | ASCII FM25 and version byte 2 |
+| 1 open RX | gain 1 through 32 | empty |
+| 2 arm TX | empty | empty |
+| 3 status | empty | state byte (0 idle, 1 RX, 2 waiting for PTT, 3 feeding TX), FIFO fill u16 LE, gap count u16 LE |
+| 4 read | empty | gap count u16 LE, then zero or 800 samples |
+| 5 write | 1 through 800 samples | FIFO fill and gap count, both u16 LE. Busy means the complete block was refused |
+| 6 stop | empty | empty |
+| 7 cable write timing (idle) | 800 test bytes | first four test bytes |
+| 8 cable read timing (idle) | empty | zero u16 and 800 test bytes counting from zero modulo 256 |
+| 9 scaled TX | full scale u16 LE, optional route byte | empty |
+| 10 scaled TX capability | empty | ASCII BBFM and version byte 1 |
+| 11 TX RAM capability | empty | ASCII RAM and version byte 2 on supporting boards |
+| 12 bounded TX RAM | full scale u16 LE, frequency u32 LE, deadline in ms u16 LE | empty |
+| 13 final TX packet | 1 through 800 samples | FIFO fill and gap count, both u16 LE |
+| 14 discriminator RX capability | empty | ASCII RXF and version byte 1 on supporting boards |
+
+On a board advertising RXF, open RX selects the discriminator in RX RAM by bypassing the
+baseband voice band-pass for the serial session. The receiver bandwidth bits remain set.
+The previous voice-filter bit is restored when the session ends. APRS decoding yields the
+shared RX RAM during discriminator streaming.
+
+Bounded TX only keys a matching wide FM simplex channel at the lowest power setting.
+The host specifies an absolute limit of 250–40000 ms and must keep the session active.
+
+
+Only this command accepts a request over the common 64-byte limit. RX and TX share a 2048-sample FIFO.
+The host renews the session by reading, writing or polling status. The radio task releases the route after
+one second without activity. On boards wired for sample-stream TX, a fresh press of the designated side key while TX is armed produces the normal PTT action. Release, session stop or timeout ends that action. The cable timing operations leave the radio idle.

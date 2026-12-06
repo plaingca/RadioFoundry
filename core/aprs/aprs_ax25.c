@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // APRS on FM (aprs.h, aprs_int.h): everything AX.25. Who we are (the callsign), the frame queue and the AFSK jobs the
 // radio core sends, our packets (position, status, messages with acks), the KISS TNC and APRS-IS lines on the host
 // port, and receive (the demodulator, station list, messages to us, digipeater, iGate). Built with CONFIG_APRS_AFSK;
@@ -11,6 +12,7 @@
 #include "aprs/hdlc.h"
 #include "aprs/kiss.h"
 #include "board.h"
+#include "radio/fm_stream.h"
 #if CONFIG_APRS_RX
 #include "usbaudio/audio_mux.h"
 #endif
@@ -859,12 +861,41 @@ void aprs_ax25_rx_service(const aprs_radio_t *r, uint32_t now_ms)
 	bool own = rx_by_board();
 	bool want = aprs_s.cfg.rx_on && r->fm_rx && r->rx_hz != 0 && r->rx_hz == aprs_cfg_freq(&aprs_s.cfg) &&
 		    (own || rx_by_stream());
+#if CONFIG_FM_SAMPLE_STREAM
+	bool modem_rx = r->fm_rx && fm_stream_receiving() && own;
+	static uint32_t rx_lost;
+	if (modem_rx && h->rx_drops != NULL) {
+		uint32_t lost = h->rx_drops();
+		if (lost != rx_lost) {
+			fm_stream_gap();
+			rx_lost = lost;
+		}
+	}
+	bool flat = modem_rx && h->rx_start_flat != NULL;
+	static bool flat_running;
+	if (aprs_s.rx_running && flat != flat_running) {
+		if (own && h->rx_stop != NULL) {
+			h->rx_stop();
+		} else {
+			audio_mux_aprs_rx(false);
+		}
+		aprs_s.rx_running = false;
+		aprs_s.rx_retry_wait = false;
+	}
+	bool decode_aprs = want && !flat;
+	want = want || modem_rx;
+#endif
 	// The wait only after a refusal: an old rx_retry_ms compared 24.8 days later would read as in the future
 	if (want && !aprs_s.rx_running && (!aprs_s.rx_retry_wait || (int32_t)(now_ms - aprs_s.rx_retry_ms) >= 0)) {
 		aprs_s.rx_peak = 0;
 		aprs_s.rx_running = afsk_demod_init(&aprs_s.demod, own ? h->rx_rate_hz : 8000u, demod_frame, NULL);
 		if (aprs_s.rx_running && own) {
+#if CONFIG_FM_SAMPLE_STREAM
+			aprs_s.rx_running = flat ? h->rx_start_flat() : h->rx_start();
+			flat_running = flat && aprs_s.rx_running;
+#else
 			aprs_s.rx_running = h->rx_start();
+#endif
 			aprs_s.rx_retry_wait = !aprs_s.rx_running;
 			if (!aprs_s.rx_running) {
 				aprs_s.rx_start_fails++;
@@ -890,6 +921,14 @@ void aprs_ax25_rx_service(const aprs_radio_t *r, uint32_t now_ms)
 		uint16_t n = (uint16_t)(sizeof(aprs_s.rxbuf) / sizeof(aprs_s.rxbuf[0]));
 		uint16_t k;
 		while ((k = own ? h->rx_read(aprs_s.rxbuf, n) : (uint16_t)audio_mux_aprs_read(aprs_s.rxbuf, n)) != 0) {
+#if CONFIG_FM_SAMPLE_STREAM
+			if (modem_rx) {
+				fm_stream_capture(aprs_s.rxbuf, k);
+			}
+			if (!decode_aprs) {
+				continue;
+			}
+#endif
 			aprs_rx_audio(aprs_s.rxbuf, k, now_ms);
 		}
 	}

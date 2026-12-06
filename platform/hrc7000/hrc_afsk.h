@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // HR_C7000 APRS AFSK for the boards (hrc_afsk.c, hal_afsk.h, docs/spec/aprs.md 5): transmit through the modem's prompt
 // FIFO, receive from its FM receive audio (fm_rx_audio.h). The board supplies the audio routing.
 #ifndef HRC_AFSK_H
@@ -19,6 +20,7 @@ typedef struct {
 	void (*listen)(bool on);
 	// PCM amplitude per level step (level 50 is the nominal 3 kHz peak; the modulator gain differs per board)
 	int16_t amp_per_level;
+	uint16_t tx_ram_full_scale;	// calibrated TX RAM PCM peak, 0 when unavailable
 } hrc_afsk_board_t;
 
 #if CONFIG_APRS_AFSK
@@ -27,6 +29,10 @@ void hrc_afsk_attach(hrc7000_t *modem, const hrc_afsk_board_t *board);
 
 // Receive works only with CONFIG_APRS_RX and the DMR glue's system interrupt (CONFIG_DMR); otherwise rx_start is NULL
 extern const hal_afsk_t hrc_afsk;
+#if CONFIG_FM_SAMPLE_STREAM
+void hrc_afsk_check_fm_tx_irq(void);
+void hrc_afsk_prepare_fm_tx(void);
+#endif
 #endif
 
 #endif

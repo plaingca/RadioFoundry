@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 AETV contributors
 // The host link's framing and dispatch (see dl_frame.h)
 #include "debuglink/dl_frame.h"
 
@@ -104,7 +105,7 @@ size_t dl_parser_feed(dl_parser_t *p, const uint8_t *buf, size_t len, uint32_t n
 		case S_LEN1:
 			p->len |= (uint16_t)(b << 8);
 			p->crc = dl_crc16(p->crc, &b, 1);
-			if (p->len > DL_REQ_MAX) {
+			if (p->len > (p->cmd == DL_CMD_FM_STREAM ? DL_REQ_CAP : DL_REQ_MAX)) {
 				// Answer and resynchronize on what follows (not skipped: it may be another protocol's bytes)
 				p->too_long++;
 				send_error(p, DL_ST_TOO_LONG, write, reply_buf);
