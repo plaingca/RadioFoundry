@@ -1103,11 +1103,27 @@ an operation byte. Replies use the usual sequence, CRC and status. Samples are 8
 | 12 bounded TX RAM | full scale u16 LE, frequency u32 LE, deadline in ms u16 LE | empty |
 | 13 final TX packet | 1 through 800 samples | FIFO fill and gap count, both u16 LE |
 | 14 discriminator RX capability | empty | ASCII RXF and version byte 1 on supporting boards |
+| 15 open RX with upstream filter bypass | RX gain byte 1 through 32 | empty |
+| 16 upstream bypass report | empty | flags byte, three RF u16 LE readbacks, three baseband u32 LE readbacks |
 
 On a board advertising RXF, open RX selects the discriminator in RX RAM by bypassing the
 baseband voice band-pass for the serial session. The receiver bandwidth bits remain set.
 The previous voice-filter bit is restored when the session ends. APRS decoding yields the
 shared RX RAM during discriminator streaming.
+
+Builds with `FM_RX_FILTER_BYPASS` can also offer a separate receive profile
+that bypasses documented receive audio filters in the RF front end. The
+original open RX operation keeps its existing route. Operation 15 is refused
+unless the board supports this profile and can start it in wide analog FM.
+The host waits for RX status before reading or playing samples. Closing the
+session, transport inactivity, retuning, and leaving receive release the route.
+
+In operation 16 the flag bits 0, 1 and 2 indicate available, active, and
+restoration confirmed, respectively. The RF and baseband words each report
+saved, active, and restored values in that order. A zero flag for restoration
+is expected before any bypass has run. After a bypass, poll until the active
+flag clears and verify the restoration flag. The report does not write any
+registers or renew the session.
 
 Bounded TX only keys a matching wide FM simplex channel at the lowest power setting.
 The host specifies an absolute limit of 250–40000 ms and must keep the session active.

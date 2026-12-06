@@ -18,6 +18,10 @@ typedef struct {
 	bool (*tx_route)(bool on);
 	// Receive routing while APRS listens: the FM audio stays on the HR_C7000's input (fm_rx_audio.h). May be NULL
 	void (*listen)(bool on);
+#if CONFIG_FM_RX_FILTER_BYPASS
+	bool (*rx_filters_available)(void);
+	bool (*rx_filters)(bool bypass, uint16_t *saved, uint16_t *readback);
+#endif
 	// PCM amplitude per level step (level 50 is the nominal 3 kHz peak; the modulator gain differs per board)
 	int16_t amp_per_level;
 	uint16_t tx_ram_full_scale;	// calibrated TX RAM PCM peak, 0 when unavailable
@@ -32,6 +36,9 @@ extern const hal_afsk_t hrc_afsk;
 #if CONFIG_FM_SAMPLE_STREAM
 void hrc_afsk_check_fm_tx_irq(void);
 void hrc_afsk_prepare_fm_tx(void);
+#if CONFIG_FM_RX_FILTER_BYPASS
+void hrc_afsk_abort_rx_bypass(void);
+#endif
 #endif
 #endif
 

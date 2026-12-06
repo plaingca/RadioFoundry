@@ -873,7 +873,13 @@ void aprs_ax25_rx_service(const aprs_radio_t *r, uint32_t now_ms)
 	}
 	bool flat = modem_rx && h->rx_start_flat != NULL;
 	static bool flat_running;
-	if (aprs_s.rx_running && flat != flat_running) {
+	bool route_changed = flat != flat_running;
+#if CONFIG_FM_RX_FILTER_BYPASS
+	bool bypass = flat && fm_stream_rx_bypass();
+	static bool bypass_running;
+	route_changed = route_changed || bypass != bypass_running;
+#endif
+	if (aprs_s.rx_running && route_changed) {
 		if (own && h->rx_stop != NULL) {
 			h->rx_stop();
 		} else {
@@ -891,8 +897,24 @@ void aprs_ax25_rx_service(const aprs_radio_t *r, uint32_t now_ms)
 		aprs_s.rx_running = afsk_demod_init(&aprs_s.demod, own ? h->rx_rate_hz : 8000u, demod_frame, NULL);
 		if (aprs_s.rx_running && own) {
 #if CONFIG_FM_SAMPLE_STREAM
-			aprs_s.rx_running = flat ? h->rx_start_flat() : h->rx_start();
+			bool (*start)(void) = flat ? h->rx_start_flat : h->rx_start;
+#if CONFIG_FM_RX_FILTER_BYPASS
+			if (bypass) {
+				start = h->rx_start_bypass;
+			}
+#endif
+			aprs_s.rx_running = start != NULL && start();
 			flat_running = flat && aprs_s.rx_running;
+#if CONFIG_FM_RX_FILTER_BYPASS
+			bypass_running = bypass && aprs_s.rx_running;
+			if (bypass) {
+				if (aprs_s.rx_running) {
+					fm_stream_rx_bypass_started();
+				} else {
+					fm_stream_abort_rx_bypass();
+				}
+			}
+#endif
 #else
 			aprs_s.rx_running = h->rx_start();
 #endif

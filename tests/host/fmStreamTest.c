@@ -18,7 +18,21 @@ static bool start(void (*cb)(int16_t *, uint16_t), fm_pcm_tx_route_t route)
 static void stop(void) { consume = NULL; }
 static fm_pcm_tx_route_t default_route(void) { return FM_PCM_TX_RAM_FILTERS_OFF; }
 static bool flat_rx(void) { return true; }
-static const hal_afsk_t af = { .pcm_default_route = default_route, .pcm_start = start, .pcm_stop = stop, .rx_rate_hz = 8000, .rx_start_flat = flat_rx };
+#if CONFIG_FM_RX_FILTER_BYPASS
+static bool bypass_available;
+static bool can_bypass(void) { return bypass_available; }
+static void bypass_info(fm_rx_bypass_report_t *r)
+{
+	*r = (fm_rx_bypass_report_t){ .flags = FM_RX_BYPASS_AVAILABLE | FM_RX_BYPASS_ACTIVE,
+	                             .rf_saved = 0xc000, .rf_active = 0xc700, .modem_active = 0x12345678 };
+}
+#endif
+static const hal_afsk_t af = {
+	.pcm_default_route = default_route, .pcm_start = start, .pcm_stop = stop, .rx_rate_hz = 8000, .rx_start_flat = flat_rx,
+#if CONFIG_FM_RX_FILTER_BYPASS
+	.rx_bypass_available = can_bypass, .rx_start_bypass = flat_rx, .rx_bypass_report = bypass_info,
+#endif
+};
 const board_t board = { .afsk = &af };
 
 static uint8_t req[801], resp[1024];
@@ -27,6 +41,47 @@ static size_t call(uint8_t op, uint16_t n)
 	req[0] = op;
 	return fm_stream_command(req, n, resp, sizeof(resp), 100);
 }
+
+#if CONFIG_FM_RX_FILTER_BYPASS
+static void filter_bypass_rx(void)
+{
+	fm_stream_service(100, true, false, 432750000u);
+	req[1] = 1;
+	assert(call(15, 2) == 1 && resp[0] == DL_ST_UNAVAILABLE);
+	bypass_available = true;
+	req[1] = 33;
+	assert(call(15, 2) == 1 && resp[0] == DL_ST_BAD_ARG);
+	req[1] = 1;
+	assert(call(15, 2) == 1 && resp[0] == DL_ST_OK);
+	assert(fm_stream_rx_bypass());
+	fm_stream_service(100, true, false, 432750000u);
+	assert(fm_stream_receiving());
+	assert(call(3, 1) == 6 && resp[1] == 0);
+	assert(call(4, 1) == 1 && resp[0] == DL_ST_REFUSED);
+	fm_stream_rx_bypass_started();
+	assert(call(3, 1) == 6 && resp[1] == 1);
+	assert(call(4, 1) == 3 && resp[0] == DL_ST_OK);
+	assert(call(16, 1) == 20 && resp[0] == DL_ST_OK && resp[1] == 3);
+	assert(resp[2] == 0 && resp[3] == 0xc0 && resp[4] == 0 && resp[5] == 0xc7);
+	assert(resp[12] == 0x78 && resp[13] == 0x56 && resp[14] == 0x34 && resp[15] == 0x12);
+	fm_stream_abort_rx_bypass();
+	assert(!fm_stream_rx_bypass() && !fm_stream_receiving());
+	assert(call(4, 1) == 1 && resp[0] == DL_ST_REFUSED);
+	req[1] = 1;
+	assert(call(15, 2) == 1 && resp[0] == DL_ST_OK);
+	fm_stream_service(100, true, false, 432750000u);
+	fm_stream_rx_bypass_started();
+	fm_stream_service(1101, true, false, 432750000u);
+	assert(!fm_stream_rx_bypass() && !fm_stream_receiving());
+	req[1] = 1;
+	assert(call(1, 2) == 1 && resp[0] == DL_ST_OK);
+	fm_stream_service(100, true, false, 432750000u);
+	assert(!fm_stream_rx_bypass());
+	assert(call(3, 1) == 6 && resp[1] == 1);
+	assert(call(6, 1) == 1 && resp[0] == DL_ST_OK);
+	fm_stream_service(100, true, false, 432750000u);
+}
+#endif
 
 static void scaled_tx(void)
 {
@@ -182,5 +237,8 @@ int main(void)
 	scaled_tx();
 	ram_tx();
 	timed_tx();
+#if CONFIG_FM_RX_FILTER_BYPASS
+	filter_bypass_rx();
+#endif
 	return 0;
 }

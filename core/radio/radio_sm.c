@@ -8827,6 +8827,11 @@ static void battery_poll(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_BATTERY_SAVE
 static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 {
+#if CONFIG_FM_RX_FILTER_BYPASS
+	if (fm_stream_rx_bypass()) {
+		return false;
+	}
+#endif
 	if (sm->set.rx_save == 0 || board.radio->rx_sleep == NULL || sm->view.ch.mode != RADIO_MODE_FM || sm->hotspot ||
 			sm->view.state != RS_IDLE || sm->view.monitor || sm->ptt || sm->view.ch.no_eco || sm->view.bcast) {
 		return false;
@@ -9040,6 +9045,18 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	                   stream_ch->rx_hz == stream_ch->tx_hz &&
 	                   (stream_tx || (!sm->ptt && sm->view.state != RS_TX)) && tx_check(sm) == TXDENY_NONE
 	                   ? stream_ch->tx_hz : 0;
+#if CONFIG_FM_RX_FILTER_BYPASS
+	if (fm_stream_rx_bypass()) {
+		if (sm->view.am || sm->view.bcast || sm->view.state == RS_TX || sm->ptt) {
+			fm_stream_abort_rx_bypass();
+		}
+#if CONFIG_BATTERY_SAVE
+		else if (wide) {
+			(void)save_poll(sm, now_ms);
+		}
+#endif
+	}
+#endif
 	fm_stream_service(now_ms, wide, stream_tx, auto_hz);
 #endif
 	aprs_poll(sm, now_ms);	// before battery saving: beacons are due while the receiver sleeps too

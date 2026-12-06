@@ -983,8 +983,9 @@ run-split: splitDuplexTest mmdvmTestSplit hotspotSfrTestSplit hrc6000BsTest hrc6
 # (core/debuglink)
 DLINK   := debuglinkTest.c $(CORE)/debuglink/dl_frame.c $(CORE)/debuglink/dl_fmt.c $(CORE)/debuglink/dlog.c \
 	$(CORE)/debuglink/dl_chip.c $(CORE)/debuglink/dl_shot.c $(CORE)/cps/cps_lz4.c
-TESTS   += debuglinkTest fmStreamTest
-fmStreamTest: fmStreamTest.c $(CORE)/radio/fm_stream.c $(CORE)/radio/fm_stream.h
+TESTS   += debuglinkTest fmStreamTest fmStreamBypassTest
+fmStreamBypassTest: CFLAGS += -DCONFIG_FM_RX_FILTER_BYPASS=1
+fmStreamTest fmStreamBypassTest: fmStreamTest.c $(CORE)/radio/fm_stream.c $(CORE)/radio/fm_stream.h
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Iwatchdog_stub -DCONFIG_FM_SAMPLE_STREAM=1 \
 		'-DtaskENTER_CRITICAL()=((void)0)' '-DtaskEXIT_CRITICAL()=((void)0)' -o $@ $< $(CORE)/radio/fm_stream.c
 
@@ -994,8 +995,9 @@ debuglinkTest: $(DLINK) $(wildcard $(CORE)/debuglink/*.h) $(ROOT)/platform/stm32
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DDLOG_NO_RTOS -o $@ $(DLINK)
 
 run: run-debuglink
-run-debuglink: debuglinkTest fmStreamTest
+run-debuglink: debuglinkTest fmStreamTest fmStreamBypassTest
 	./fmStreamTest
+	./fmStreamBypassTest
 	./debuglinkTest
 .PHONY: run-debuglink
 
@@ -1107,9 +1109,10 @@ run-f4stub: f4stubTest f4stubSim
 # column-to-ground side keys, the HR_C7000 DMR engine on plain register arrays, the Baofeng factory calibration decoder
 # (modem-hrc7000.md)
 HRC7    := $(ROOT)/drivers/modem/hrc7000
-TESTS   += fd6818Test st7567Test st7735Test st7789Test keymatrixTest sharedPttTest plugPttTest hrc7000DmrTest baofengCalTest chswitchTest
+TESTS   += fd6818Test fd6818FilterTest st7567Test st7735Test st7789Test keymatrixTest sharedPttTest plugPttTest hrc7000DmrTest baofengCalTest chswitchTest
 
-fd6818Test: fd6818Test.c $(ROOT)/drivers/rf/fd6818/fd6818.c $(RFBUS) $(ROOT)/drivers/rf/fd6818/fd6818_setup_b.c $(ROOT)/drivers/rf/fd6818/fd6818.h $(SUBAUDIO)
+fd6818FilterTest: CFLAGS += -DCONFIG_FM_SAMPLE_STREAM=1 -DCONFIG_FM_RX_FILTER_BYPASS=1
+fd6818Test fd6818FilterTest: fd6818Test.c $(ROOT)/drivers/rf/fd6818/fd6818.c $(RFBUS) $(ROOT)/drivers/rf/fd6818/fd6818_setup_b.c $(ROOT)/drivers/rf/fd6818/fd6818.h $(SUBAUDIO)
 	$(CC) $(CFLAGS) -Wshadow -o $@ fd6818Test.c $(ROOT)/drivers/rf/fd6818/fd6818.c $(RFBUS) $(ROOT)/drivers/rf/fd6818/fd6818_setup_b.c $(SUBAUDIO)
 
 st7567Test: st7567Test.c $(ROOT)/drivers/display/st7567/st7567.c $(ROOT)/drivers/display/st7567/st7567.h
@@ -1176,13 +1179,14 @@ baofengCalTest: baofengCalTest.c $(ROOT)/drivers/cal/baofeng/baofeng_cal.c $(ROO
 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ baofengCalTest.c $(ROOT)/drivers/cal/baofeng/baofeng_cal.c
 
 run: run-drivers
-run-drivers: fd6818Test st7567Test st7735Test st7789Test keymatrixTest sharedPttTest chswitchTest plugPttTest hrc7000DmrTest hrc7000AirTest baofengCalTest rda5807mTest \
+run-drivers: fd6818Test fd6818FilterTest st7567Test st7735Test st7789Test keymatrixTest sharedPttTest chswitchTest plugPttTest hrc7000DmrTest hrc7000AirTest baofengCalTest rda5807mTest \
              lis3dhTest hrc7000BsTest hrc7000DmrTestSplit
 	./hrc7000BsTest
 	./hrc7000DmrTestSplit
 	./lis3dhTest
 	./rda5807mTest
 	./fd6818Test
+	./fd6818FilterTest
 	./st7567Test
 	./st7735Test
 	./st7789Test

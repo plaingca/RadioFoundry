@@ -168,6 +168,10 @@ void fd6818_attach(fd6818_t *dev, rfbus_t *bus);	// the default variant
 void fd6818_attach_variant(fd6818_t *dev, rfbus_t *bus, const fd6818_variant_t *variant);
 void fd6818_write(fd6818_t *dev, uint8_t reg, uint16_t val);
 uint16_t fd6818_read(fd6818_t *dev, uint8_t reg);
+#if CONFIG_FM_RX_FILTER_BYPASS
+bool fd6818_bk4819_rx_filters(fd6818_t *dev, bool bypass, uint16_t *saved, uint16_t *readback);
+bool fd6818_is_bk4819(fd6818_t *dev);
+#endif
 
 // --- Sequences ---
 

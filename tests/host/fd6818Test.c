@@ -32,6 +32,9 @@ static struct {
 	int protocol_errors;
 	uint16_t regs[256];
 	uint16_t (*css)(void);	// set: what 0x0C reads (the lock bit by set-up and time)
+#if CONFIG_FM_RX_FILTER_BYPASS
+	bool reject_full_bypass;
+#endif
 } chip;
 
 static void fake_cs(bool level)
@@ -44,6 +47,12 @@ static void fake_cs(bool level)
 				chip.log[chip.n].reg = (uint8_t)(chip.shift >> 16);
 				chip.log[chip.n].val = (uint16_t)chip.shift;
 				chip.regs[(chip.shift >> 16) & 0xFF] = (uint16_t)chip.shift;
+#if CONFIG_FM_RX_FILTER_BYPASS
+				if (chip.reject_full_bypass && chip.log[chip.n].reg == 0x2b &&
+				    (chip.log[chip.n].val & 0x0700u) == 0x0700u) {
+					chip.regs[0x2b] &= ~0x0400u;
+				}
+#endif
 				chip.n++;
 			}
 		}
@@ -720,6 +729,43 @@ static void test_detect(void)
 	chip.css = NULL;
 }
 
+#if CONFIG_FM_RX_FILTER_BYPASS
+static void test_bk4819_rx_filters(void)
+{
+	fd6818_t dev;
+	fd6818_attach(&dev, bus());
+	uint16_t saved = 0, readback = 0;
+	chip.n = 0;
+	chip.regs[0] = 0x6818;
+	chip.regs[0x2b] = 0xc000;
+	chip.regs[FD6818_REG_AF] = FD6818_AF_FM;
+	dev.state = FD6818_STATE_RX;
+	CHECK(!fd6818_bk4819_rx_filters(&dev, true, &saved, &readback));
+	CHECK(chip.n == 0);
+	chip.regs[0] = 0x4819;
+	dev.state = FD6818_STATE_TX;
+	CHECK(!fd6818_bk4819_rx_filters(&dev, true, &saved, &readback));
+	CHECK(chip.n == 0);
+	dev.state = FD6818_STATE_RX;
+	chip.regs[FD6818_REG_AF] = FD6818_AF_AM;
+	CHECK(!fd6818_bk4819_rx_filters(&dev, true, &saved, &readback));
+	CHECK(chip.n == 0);
+	chip.regs[FD6818_REG_AF] = FD6818_AF_FM;
+	CHECK(fd6818_bk4819_rx_filters(&dev, true, &saved, &readback));
+	CHECK(saved == 0xc000 && readback == 0xc700);
+	CHECK(chip.n == 1 && chip.log[0].reg == 0x2b);
+	CHECK(fd6818_bk4819_rx_filters(&dev, false, &saved, &readback));
+	CHECK(readback == 0xc000);
+	chip.regs[0x2b] = 0xc707;
+	CHECK(fd6818_bk4819_rx_filters(&dev, false, &saved, &readback));
+	CHECK(readback == 0xc007);
+	chip.reject_full_bypass = true;
+	CHECK(!fd6818_bk4819_rx_filters(&dev, true, &saved, &readback));
+	CHECK(readback == 0xc307 && chip.regs[0x2b] == 0xc007);
+	chip.reject_full_bypass = false;
+}
+#endif
+
 int main(void)
 {
 	test_setup_b();
@@ -736,6 +782,9 @@ int main(void)
 	test_am();
 	test_am_agc();
 	test_am_noise();
+#if CONFIG_FM_RX_FILTER_BYPASS
+	test_bk4819_rx_filters();
+#endif
 	if (failures) {
 		printf("fd6818Test: %d failures\n", failures);
 		return 1;
