@@ -4,6 +4,10 @@
 the host tools; each radio adds a thin board layer. It brings the features low-cost stock firmware leaves
 out, with a UI designed from first principles. Anyone can use it for anything, commercial products included.
 
+This fork's BBFM branch is documented in [BBFM for the DM-32UV](BBFM-DM32.md).
+The [station preview](https://github.com/plaingca/RadioFoundry/releases/tag/bbfm-station-preview)
+includes the firmware, installation guide, and Windows and Linux station kits.
+
 ### 🌐 [radiofoundry.org](https://radiofoundry.org)
 
 **The website is the recommended way to install RadioFoundry and to edit your radio's codeplug.** In a Chromium browser

@@ -17,14 +17,13 @@ application image deliberately excludes DVSI AMBE. The installed codec stays in 
 dedicated flash region when the running RadioFoundry build is updated through the RAM stub.
 
 On a radio already running RadioFoundry, power it on normally and use the fork's
-release image and adjacent JSON manifest together. Run the stock-codec probe,
-then review the dry run, flash, and repeat the probe. Replace PORT with the
-programming cable's COM or tty device.
+release image and adjacent JSON manifest together. Run the codec probe, then review the dry run, flash, and repeat the probe.
+Replace PORT with the programming cable's COM or tty device.
 
 ```text
 rfoundry probe --port PORT
-rfoundry flash rfoundry_dm32.bin --board dm32 --port PORT --route stub --codec keep --dry-run
-rfoundry flash rfoundry_dm32.bin --board dm32 --port PORT --route stub --codec keep
+rfoundry flash rfoundry-dm32-v26.12b1.bin --board dm32 --port PORT --route stub --codec keep --dry-run
+rfoundry flash rfoundry-dm32-v26.12b1.bin --board dm32 --port PORT --route stub --codec keep
 rfoundry probe --port PORT
 ```
 
@@ -35,6 +34,12 @@ manufacturer image using the normal RadioFoundry flow. The vendor updater erases
 the application's codec region and requires the merged codec image. The recognized
 stock firmware versions and initial migration steps are in the
 [DM32 migration guide](docs/user/19-moving-from-stock-dm32.md).
+
+```text
+rfoundry flash rfoundry-dm32-v26.12b1.bin --board dm32 --port PORT --route bootloader --codec merge --stock STOCK.bin
+```
+
+The bootloader command requires a recognized stock file supplied by the operator.
 
 ## Build
 
